@@ -1,0 +1,241 @@
+ -- =========================================
+-- 1. CREATE DATABASE AND SCHEMA
+-- =========================================
+
+CREATE DATABASE health_monitoring_db;
+
+-- Connect to DB manually after creation
+-- \c health_monitoring_db;
+
+CREATE SCHEMA IF NOT EXISTS health;
+SET search_path TO health;
+
+-- =========================================
+-- 2. TABLES (3NF STRUCTURE)
+-- =========================================
+
+-- PATIENTS
+CREATE TABLE IF NOT EXISTS patients (
+    patient_id INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    first_name VARCHAR(50) NOT NULL,
+    last_name VARCHAR(50) NOT NULL,
+    gender VARCHAR(10) NOT NULL CHECK (gender IN ('Male','Female','Other')),
+    birth_date DATE NOT NULL CHECK (birth_date > DATE '1900-01-01')
+);
+
+-- DOCTORS
+CREATE TABLE IF NOT EXISTS doctors (
+    doctor_id INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    first_name VARCHAR(50) NOT NULL,
+    last_name VARCHAR(50) NOT NULL,
+    specialization VARCHAR(100) NOT NULL
+);
+
+-- HOSPITALS
+CREATE TABLE IF NOT EXISTS hospitals (
+    hospital_id INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    name VARCHAR(100) UNIQUE NOT NULL,
+    city VARCHAR(100) NOT NULL
+);
+
+-- ROOMS
+CREATE TABLE IF NOT EXISTS rooms (
+    room_id INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    hospital_id INT NOT NULL,
+    room_number INT NOT NULL,
+    UNIQUE (hospital_id, room_number),
+    FOREIGN KEY (hospital_id) REFERENCES hospitals(hospital_id)
+);
+
+-- DOCTOR_HOSPITAL (MANY-TO-MANY)
+CREATE TABLE IF NOT EXISTS doctor_hospital (
+    doctor_id INT,
+    hospital_id INT,
+    PRIMARY KEY (doctor_id, hospital_id),
+    FOREIGN KEY (doctor_id) REFERENCES doctors(doctor_id),
+    FOREIGN KEY (hospital_id) REFERENCES hospitals(hospital_id)
+);
+
+-- APPOINTMENTS
+CREATE TABLE IF NOT EXISTS appointments (
+    appointment_id INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    patient_id INT NOT NULL,
+    doctor_id INT NOT NULL,
+    appointment_date DATE NOT NULL CHECK (appointment_date > DATE '2000-01-01'),
+    status VARCHAR(20) DEFAULT 'Scheduled'
+        CHECK (status IN ('Scheduled','Completed','Cancelled')),
+    FOREIGN KEY (patient_id) REFERENCES patients(patient_id),
+    FOREIGN KEY (doctor_id) REFERENCES doctors(doctor_id)
+);
+
+-- MEASUREMENTS
+CREATE TABLE IF NOT EXISTS measurements (
+    measurement_id INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    patient_id INT NOT NULL,
+    measurement_type VARCHAR(50) NOT NULL,
+    value NUMERIC(10,2) NOT NULL CHECK (value >= 0),
+    measurement_date DATE NOT NULL CHECK (measurement_date > DATE '2000-01-01'),
+    FOREIGN KEY (patient_id) REFERENCES patients(patient_id)
+);
+
+-- MEDICATIONS
+CREATE TABLE IF NOT EXISTS medications (
+    medication_id INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    name VARCHAR(100) UNIQUE NOT NULL
+);
+
+-- PRESCRIPTIONS (MANY-TO-MANY WITH DATA)
+CREATE TABLE IF NOT EXISTS prescriptions (
+    prescription_id INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    patient_id INT NOT NULL,
+    doctor_id INT NOT NULL,
+    medication_id INT NOT NULL,
+    prescribed_date DATE NOT NULL CHECK (prescribed_date > DATE '2000-01-01'),
+    FOREIGN KEY (patient_id) REFERENCES patients(patient_id),
+    FOREIGN KEY (doctor_id) REFERENCES doctors(doctor_id),
+    FOREIGN KEY (medication_id) REFERENCES medications(medication_id)
+);
+
+-- ADMISSIONS
+CREATE TABLE IF NOT EXISTS admissions (
+    admission_id INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    patient_id INT NOT NULL,
+    room_id INT NOT NULL,
+    admission_date DATE NOT NULL CHECK (admission_date > DATE '2000-01-01'),
+    FOREIGN KEY (patient_id) REFERENCES patients(patient_id),
+    FOREIGN KEY (room_id) REFERENCES rooms(room_id)
+);
+
+-- =========================================
+-- 3. INSERT DATA (IDEMPOTENT)
+-- =========================================
+
+-- PATIENTS
+INSERT INTO patients (first_name, last_name, gender, birth_date)
+VALUES
+('John', 'Doe', 'Male', '1990-05-10'),
+('Anna', 'Smith', 'Female', '1985-07-20')
+ON CONFLICT DO NOTHING;
+
+
+-- DOCTORS
+INSERT INTO doctors (first_name, last_name, specialization)
+VALUES
+('Emily', 'Clark', 'Cardiology'),
+('Michael', 'Brown', 'Neurology')
+ON CONFLICT DO NOTHING;
+
+-- HOSPITALS
+INSERT INTO hospitals (name, city)
+VALUES
+('Central Hospital', 'Tashkent'),
+('City Clinic', 'Samarkand')
+ON CONFLICT DO NOTHING;
+
+-- ROOMS
+INSERT INTO rooms (hospital_id, room_number)
+SELECT h.hospital_id, 101 FROM hospitals h WHERE h.name = 'Central Hospital'
+ON CONFLICT DO NOTHING;
+
+INSERT INTO rooms (hospital_id, room_number)
+SELECT h.hospital_id, 202 FROM hospitals h WHERE h.name = 'City Clinic'
+ON CONFLICT DO NOTHING;
+
+-- DOCTOR_HOSPITAL
+INSERT INTO doctor_hospital (doctor_id, hospital_id)
+SELECT d.doctor_id, h.hospital_id
+FROM doctors d, hospitals h
+WHERE d.last_name = 'Clark' AND h.name = 'Central Hospital'
+ON CONFLICT DO NOTHING;
+
+INSERT INTO doctor_hospital (doctor_id, hospital_id)
+SELECT d.doctor_id, h.hospital_id
+FROM doctors d, hospitals h
+WHERE d.last_name = 'Brown' AND h.name = 'City Clinic'
+ON CONFLICT DO NOTHING;
+
+-- APPOINTMENTS
+INSERT INTO appointments (patient_id, doctor_id, appointment_date)
+SELECT p.patient_id, d.doctor_id, '2023-05-01'
+FROM patients p, doctors d
+WHERE p.last_name = 'Doe' AND d.last_name = 'Clark'
+ON CONFLICT DO NOTHING;
+
+INSERT INTO appointments (patient_id, doctor_id, appointment_date)
+SELECT p.patient_id, d.doctor_id, '2023-06-01'
+FROM patients p, doctors d
+WHERE p.last_name = 'Smith' AND d.last_name = 'Brown'
+ON CONFLICT DO NOTHING;
+
+-- MEASUREMENTS
+INSERT INTO measurements (patient_id, measurement_type, value, measurement_date)
+SELECT p.patient_id, 'Blood Pressure', 120, '2023-05-01'
+FROM patients p WHERE p.last_name = 'Doe'
+ON CONFLICT DO NOTHING;
+
+INSERT INTO measurements (patient_id, measurement_type, value, measurement_date)
+SELECT p.patient_id, 'Heart Rate', 80, '2023-06-01'
+FROM patients p WHERE p.last_name = 'Smith'
+ON CONFLICT DO NOTHING;
+
+-- MEDICATIONS
+INSERT INTO medications (name)
+VALUES ('Aspirin'), ('Ibuprofen')
+ON CONFLICT DO NOTHING;
+
+-- PRESCRIPTIONS
+INSERT INTO prescriptions (patient_id, doctor_id, medication_id, prescribed_date)
+SELECT p.patient_id, d.doctor_id, m.medication_id, '2023-05-01'
+FROM patients p, doctors d, medications m
+WHERE p.last_name = 'Doe' AND d.last_name = 'Clark' AND m.name = 'Aspirin'
+ON CONFLICT DO NOTHING;
+
+INSERT INTO prescriptions (patient_id, doctor_id, medication_id, prescribed_date)
+SELECT p.patient_id, d.doctor_id, m.medication_id, '2023-06-01'
+FROM patients p, doctors d, medications m
+WHERE p.last_name = 'Smith' AND d.last_name = 'Brown' AND m.name = 'Ibuprofen'
+ON CONFLICT DO NOTHING;
+
+-- ADMISSIONS
+INSERT INTO admissions (patient_id, room_id, admission_date)
+SELECT p.patient_id, r.room_id, '2023-05-02'
+FROM patients p, rooms r
+WHERE p.last_name = 'Doe' AND r.room_number = 101
+ON CONFLICT DO NOTHING;
+
+INSERT INTO admissions (patient_id, room_id, admission_date)
+SELECT p.patient_id, r.room_id, '2023-06-02'
+FROM patients p, rooms r
+WHERE p.last_name = 'Smith' AND r.room_number = 202
+ON CONFLICT DO NOTHING;
+
+-- =========================================
+-- 4. ADD record_ts COLUMN
+-- =========================================
+
+ALTER TABLE patients ADD COLUMN IF NOT EXISTS record_ts DATE DEFAULT CURRENT_DATE;
+ALTER TABLE doctors ADD COLUMN IF NOT EXISTS record_ts DATE DEFAULT CURRENT_DATE;
+ALTER TABLE hospitals ADD COLUMN IF NOT EXISTS record_ts DATE DEFAULT CURRENT_DATE;
+ALTER TABLE rooms ADD COLUMN IF NOT EXISTS record_ts DATE DEFAULT CURRENT_DATE;
+ALTER TABLE doctor_hospital ADD COLUMN IF NOT EXISTS record_ts DATE DEFAULT CURRENT_DATE;
+ALTER TABLE appointments ADD COLUMN IF NOT EXISTS record_ts DATE DEFAULT CURRENT_DATE;
+ALTER TABLE measurements ADD COLUMN IF NOT EXISTS record_ts DATE DEFAULT CURRENT_DATE;
+ALTER TABLE medications ADD COLUMN IF NOT EXISTS record_ts DATE DEFAULT CURRENT_DATE;
+ALTER TABLE prescriptions ADD COLUMN IF NOT EXISTS record_ts DATE DEFAULT CURRENT_DATE;
+ALTER TABLE admissions ADD COLUMN IF NOT EXISTS record_ts DATE DEFAULT CURRENT_DATE;
+
+
+-- =========================================
+-- 5. UPDATE EXISTING ROWS
+-- =========================================
+
+UPDATE patients SET record_ts = CURRENT_DATE WHERE record_ts IS NULL;
+UPDATE doctors SET record_ts = CURRENT_DATE WHERE record_ts IS NULL;
+UPDATE hospitals SET record_ts = CURRENT_DATE WHERE record_ts IS NULL;
+UPDATE rooms SET record_ts = CURRENT_DATE WHERE record_ts IS NULL;
+UPDATE doctor_hospital SET record_ts = CURRENT_DATE WHERE record_ts IS NULL;
+UPDATE appointments SET record_ts = CURRENT_DATE WHERE record_ts IS NULL;
+UPDATE measurements SET record_ts = CURRENT_DATE WHERE record_ts IS NULL;
+UPDATE medications SET record_ts = CURRENT_DATE WHERE record_ts IS NULL;
+UPDATE prescriptions SET record_ts = CURRENT_DATE WHERE record_ts IS NULL;
+UPDATE admissions SET record_ts = CURRENT_DATE WHERE record_ts IS NULL;
